@@ -1,15 +1,18 @@
+import html
 import re
 from collections import Counter
+from datetime import datetime
 from io import BytesIO
 
+import pandas as pd
 import streamlit as st
 from pypdf import PdfReader
-from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
+from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 
 st.set_page_config(
-    page_title="CareerMatch AI",
+    page_title="CareerMatch AI | محلل توافق السيرة",
     page_icon="🎯",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -18,410 +21,410 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-        .stApp {background: #f8fafc;}
-        .hero {
-            padding: 1.7rem 1.8rem;
-            border-radius: 20px;
-            background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
-            color: white;
-            margin-bottom: 1.4rem;
-        }
-        .hero h1 {margin: 0; font-size: 2.25rem;}
-        .hero p {margin: .55rem 0 0 0; color: #dbeafe;}
-        .card {
-            background: white;
-            border: 1px solid #e2e8f0;
-            border-radius: 16px;
-            padding: 1.1rem 1.2rem;
-            min-height: 120px;
-        }
-        .pill {
-            display: inline-block;
-            padding: .3rem .65rem;
-            margin: .2rem .18rem .2rem 0;
-            border-radius: 999px;
-            background: #e0e7ff;
-            color: #3730a3;
-            font-size: .86rem;
-            font-weight: 600;
-        }
-        .pill-missing {
-            background: #fee2e2;
-            color: #991b1b;
-        }
-        .small-note {color: #64748b; font-size: .88rem;}
-        div[data-testid="stMetric"] {
-            background: white;
-            border: 1px solid #e2e8f0;
-            padding: 1rem;
-            border-radius: 16px;
-        }
+    :root {
+        --primary: #5b5bd6;
+        --primary-dark: #4040a8;
+        --accent: #18a999;
+        --surface: rgba(255,255,255,.82);
+        --border: rgba(91,91,214,.16);
+        --muted: #687385;
+    }
+    .stApp {
+        background:
+            radial-gradient(circle at 12% 8%, rgba(91,91,214,.12), transparent 28%),
+            radial-gradient(circle at 88% 12%, rgba(24,169,153,.10), transparent 25%);
+    }
+    .block-container {padding-top: 2rem; padding-bottom: 3rem; max-width: 1200px;}
+    .hero {
+        padding: 2rem 2.2rem;
+        border-radius: 24px;
+        background: linear-gradient(135deg, #3d3d9d 0%, #5b5bd6 58%, #18a999 135%);
+        color: white;
+        box-shadow: 0 18px 50px rgba(39,44,84,.18);
+        margin-bottom: 1.4rem;
+    }
+    .hero h1 {font-size: clamp(2rem, 4vw, 3.25rem); margin: 0 0 .4rem; line-height: 1.1;}
+    .hero p {font-size: 1.08rem; opacity: .92; margin: 0; max-width: 760px;}
+    .eyebrow {font-size:.82rem; font-weight:700; letter-spacing:.08em; opacity:.78; margin-bottom:.55rem;}
+    .glass-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 1.15rem 1.25rem;
+        box-shadow: 0 10px 30px rgba(31,38,70,.07);
+        margin-bottom: 1rem;
+    }
+    .section-title {font-size:1.15rem; font-weight:800; margin-bottom:.35rem;}
+    .section-copy {color:var(--muted); font-size:.92rem; margin-bottom:.85rem;}
+    .pill {
+        display:inline-block; padding:.38rem .7rem; margin:.18rem .12rem;
+        border-radius:999px; background:rgba(91,91,214,.10); color:#4545aa;
+        border:1px solid rgba(91,91,214,.13); font-size:.88rem; font-weight:650;
+    }
+    .pill.good {background:rgba(24,169,153,.11); color:#087b70; border-color:rgba(24,169,153,.17);}
+    .pill.warn {background:rgba(242,153,74,.12); color:#a85f16; border-color:rgba(242,153,74,.20);}
+    .score-box {text-align:center; padding:1.15rem; border-radius:20px; background:linear-gradient(160deg,rgba(91,91,214,.10),rgba(24,169,153,.08)); border:1px solid var(--border);}
+    .score-value {font-size:3.4rem; line-height:1; font-weight:900; color:#4b4bb7;}
+    .score-label {font-weight:800; margin-top:.45rem;}
+    .score-caption {color:var(--muted); font-size:.88rem; margin-top:.25rem;}
+    .recommendation {padding:.8rem .95rem; border-right:4px solid var(--primary); background:rgba(91,91,214,.055); border-radius:12px; margin:.55rem 0;}
+    .footer-note {text-align:center;color:var(--muted);font-size:.83rem;margin-top:2rem;}
+    div[data-testid="stMetric"] {background:rgba(255,255,255,.72); border:1px solid var(--border); padding:1rem; border-radius:18px;}
+    div.stButton > button {border-radius:14px; font-weight:800; min-height:3.1rem;}
+    div[data-testid="stFileUploader"] {border-radius:16px;}
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-
-SKILLS = {
-    "Data & BI": [
-        "excel", "power bi", "tableau", "sql", "mysql", "postgresql", "python",
-        "pandas", "numpy", "matplotlib", "seaborn", "data analysis", "data analytics",
-        "dashboard", "data visualization", "power query", "dax", "statistics",
-        "machine learning", "scikit-learn", "etl", "data cleaning", "reporting",
-    ],
-    "Business": [
-        "project management", "stakeholder management", "business analysis",
-        "communication", "leadership", "problem solving", "teamwork", "presentation",
-        "strategic planning", "requirements gathering", "kpi", "process improvement",
-    ],
-    "Cloud & Technology": [
-        "aws", "azure", "google cloud", "git", "github", "streamlit", "api",
-        "database", "cloud", "automation", "artificial intelligence", "ai",
-    ],
+SKILL_ALIASES = {
+    "Excel": ["excel", "microsoft excel", "spreadsheets", "spreadsheet"],
+    "Power BI": ["power bi", "powerbi", "dax"],
+    "Tableau": ["tableau"],
+    "SQL": ["sql", "mysql", "postgresql", "sql server", "t-sql"],
+    "Python": ["python"],
+    "Pandas": ["pandas"],
+    "NumPy": ["numpy"],
+    "Matplotlib": ["matplotlib"],
+    "Data Analysis": ["data analysis", "data analytics", "تحليل البيانات"],
+    "Data Visualization": ["data visualization", "visualisation", "تصور البيانات", "عرض البيانات"],
+    "Machine Learning": ["machine learning", "ml", "تعلم الآلة"],
+    "Statistics": ["statistics", "statistical analysis", "الإحصاء", "تحليل إحصائي"],
+    "Dashboards": ["dashboard", "dashboards", "لوحات المعلومات", "لوحة معلومات"],
+    "Reporting": ["reporting", "reports", "report writing", "إعداد التقارير", "تقارير"],
+    "Power Query": ["power query"],
+    "Pivot Tables": ["pivot table", "pivot tables", "pivot"],
+    "VLOOKUP / XLOOKUP": ["vlookup", "xlookup"],
+    "Data Cleaning": ["data cleaning", "data cleansing", "تنظيف البيانات"],
+    "ETL": ["etl", "extract transform load"],
+    "Business Intelligence": ["business intelligence", "bi analyst", "ذكاء الأعمال"],
+    "Streamlit": ["streamlit"],
+    "Git / GitHub": ["git", "github", "version control"],
+    "Microsoft Office": ["microsoft office", "ms office", "office 365"],
+    "PowerPoint": ["powerpoint", "presentation"],
+    "Communication": ["communication", "presentation skills", "التواصل"],
+    "Teamwork": ["teamwork", "team player", "collaboration", "العمل الجماعي"],
+    "Problem Solving": ["problem solving", "problem-solving", "حل المشكلات"],
+    "Stakeholder Management": ["stakeholder management", "stakeholders", "أصحاب المصلحة"],
+    "Project Management": ["project management", "إدارة المشاريع"],
+    "Customer Service": ["customer service", "خدمة العملاء"],
+    "Administration": ["administration", "administrative", "الإدارة", "إداري"],
+    "English": ["english", "اللغة الإنجليزية"],
+    "Arabic": ["arabic", "اللغة العربية"],
 }
 
-SECTION_PATTERNS = {
-    "Contact details": [r"email", r"phone", r"linkedin", r"github"],
-    "Professional summary": [r"summary", r"profile", r"objective"],
-    "Experience": [r"experience", r"employment", r"work history"],
-    "Education": [r"education", r"academic"],
-    "Skills": [r"skills", r"technical skills", r"competencies"],
-    "Projects": [r"projects", r"portfolio"],
+STOP_WORDS = {
+    "and", "the", "with", "for", "from", "this", "that", "you", "your", "are", "will",
+    "our", "have", "has", "job", "role", "work", "using", "into", "about", "who", "their",
+    "they", "skills", "required", "experience", "years", "responsibilities", "requirements",
+    "ability", "knowledge", "strong", "preferred", "including", "such", "other", "within",
+    "على", "في", "من", "إلى", "عن", "مع", "هذه", "هذا", "التي", "الذي", "خبرة", "مهارات",
+    "مطلوب", "العمل", "وظيفة", "المهام", "المتطلبات", "سنوات", "قدرة", "جيد", "جداً",
 }
 
 ACTION_VERBS = {
-    "achieved", "analyzed", "automated", "built", "created", "designed", "developed",
-    "improved", "increased", "led", "managed", "optimized", "reduced", "implemented",
-    "delivered", "generated", "coordinated", "evaluated", "presented", "supported",
+    "achieved", "analyzed", "automated", "built", "created", "designed", "developed", "delivered",
+    "improved", "increased", "led", "managed", "optimized", "reduced", "reported", "implemented",
+    "حللت", "أنشأت", "طورت", "حسنت", "قدت", "أدرت", "نفذت", "خفضت", "رفعت", "بنيت", "صممت",
 }
 
 
-@st.cache_data(show_spinner=False)
-def extract_pdf_text(file_bytes: bytes) -> tuple[str, int]:
-    reader = PdfReader(BytesIO(file_bytes))
-    text = "\n".join((page.extract_text() or "") for page in reader.pages)
-    return text.strip(), len(reader.pages)
-
-
-def normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text.lower()).strip()
-
-
-def similarity_score(cv_text: str, job_text: str) -> float:
+def extract_pdf_text(uploaded_file) -> tuple[str, int]:
     try:
-        vectorizer = TfidfVectorizer(stop_words="english", ngram_range=(1, 2))
-        matrix = vectorizer.fit_transform([cv_text, job_text])
-        return float(cosine_similarity(matrix[0:1], matrix[1:2])[0][0] * 100)
-    except ValueError:
-        return 0.0
+        reader = PdfReader(uploaded_file)
+        text = "\n".join((page.extract_text() or "") for page in reader.pages).strip()
+        return text, len(reader.pages)
+    except Exception as exc:
+        st.error(f"تعذر قراءة ملف PDF: {exc}")
+        return "", 0
 
 
-def find_skills(text: str) -> dict[str, list[str]]:
-    lowered = normalize(text)
-    found: dict[str, list[str]] = {}
-    for category, skills in SKILLS.items():
-        matches = []
-        for skill in skills:
-            if re.search(rf"(?<!\w){re.escape(skill)}(?!\w)", lowered):
-                matches.append(skill)
-        found[category] = sorted(set(matches))
-    return found
+def normalize_text(text: str) -> str:
+    text = text.lower().replace("–", "-").replace("—", "-")
+    text = re.sub(r"\s+", " ", text)
+    return re.sub(r"[^\w\s#+./-]", " ", text).strip()
 
 
-def flatten_skills(skills_by_category: dict[str, list[str]]) -> set[str]:
-    return {skill for values in skills_by_category.values() for skill in values}
+def contains_alias(text: str, alias: str) -> bool:
+    normalized_alias = normalize_text(alias)
+    if re.search(r"[\u0600-\u06FF]", normalized_alias):
+        return normalized_alias in text
+    return bool(re.search(rf"(?<!\w){re.escape(normalized_alias)}(?!\w)", text))
 
 
-def extract_job_keywords(job_text: str, limit: int = 18) -> list[str]:
-    words = re.findall(r"[a-zA-Z][a-zA-Z+#.-]{2,}", job_text.lower())
-    excluded = set(ENGLISH_STOP_WORDS) | {
-        "job", "role", "work", "team", "company", "candidate", "required", "preferred",
-        "responsibilities", "requirements", "including", "using", "years", "skills",
-        "ability", "strong", "excellent", "position", "knowledge", "experience",
-    }
-    counts = Counter(word.strip(".-") for word in words if word.strip(".-") not in excluded)
-    return [word for word, _ in counts.most_common(limit)]
-
-
-def detect_sections(cv_text: str) -> dict[str, bool]:
-    lowered = normalize(cv_text)
-    return {
-        section: any(re.search(rf"\b{pattern}\b", lowered) for pattern in patterns)
-        for section, patterns in SECTION_PATTERNS.items()
-    }
-
-
-def calculate_ats_score(
-    cv_text: str,
-    pages: int,
-    match_score: float,
-    required_skills: set[str],
-    cv_skills: set[str],
-    sections: dict[str, bool],
-) -> tuple[int, dict[str, float]]:
-    skill_coverage = 100.0 if not required_skills else len(required_skills & cv_skills) / len(required_skills) * 100
-    section_score = sum(sections.values()) / len(sections) * 100
-    quantified = len(re.findall(r"(?:\b\d+(?:\.\d+)?%|\b\d+[+]?)", cv_text))
-    impact_score = min(100.0, quantified * 12.5)
-    verb_count = sum(1 for verb in ACTION_VERBS if re.search(rf"\b{verb}\b", cv_text.lower()))
-    action_score = min(100.0, verb_count * 10)
-    length_score = 100.0 if 1 <= pages <= 2 else (75.0 if pages == 3 else 50.0)
-
-    components = {
-        "Content match": match_score,
-        "Skill coverage": skill_coverage,
-        "CV sections": section_score,
-        "Measured achievements": impact_score,
-        "Action verbs": action_score,
-        "CV length": length_score,
-    }
-    ats = (
-        match_score * 0.30
-        + skill_coverage * 0.25
-        + section_score * 0.15
-        + impact_score * 0.12
-        + action_score * 0.10
-        + length_score * 0.08
+def find_skills(text: str) -> list[str]:
+    normalized = normalize_text(text)
+    return sorted(
+        skill for skill, aliases in SKILL_ALIASES.items()
+        if any(contains_alias(normalized, alias) for alias in aliases)
     )
-    return round(min(100, ats)), components
 
 
-def score_label(score: float) -> str:
+def calculate_semantic_similarity(cv_text: str, job_text: str) -> float:
+    if not cv_text.strip() or not job_text.strip():
+        return 0.0
+    vectorizer = TfidfVectorizer(ngram_range=(1, 2), min_df=1, sublinear_tf=True)
+    matrix = vectorizer.fit_transform([normalize_text(cv_text), normalize_text(job_text)])
+    return float(cosine_similarity(matrix[0:1], matrix[1:2])[0][0] * 100)
+
+
+def keyword_gaps(cv_text: str, job_text: str, top_n: int = 15) -> list[str]:
+    cv_words = set(re.findall(r"\b[a-zA-Z][a-zA-Z+#./-]{2,}\b", cv_text.lower()))
+    job_words = re.findall(r"\b[a-zA-Z][a-zA-Z+#./-]{2,}\b", job_text.lower())
+    counts = Counter(w for w in job_words if w not in STOP_WORDS and w not in cv_words)
+    return [word.title() for word, _ in counts.most_common(top_n)]
+
+
+def cv_quality_score(cv_text: str) -> tuple[float, dict[str, bool]]:
+    normalized = normalize_text(cv_text)
+    checks = {
+        "بيانات التواصل": bool(re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", cv_text)) or bool(re.search(r"(?:\+?966|05)\d{8}", normalized)),
+        "ملخص مهني": any(k in normalized for k in ["summary", "profile", "objective", "نبذة", "ملخص", "هدف مهني"]),
+        "الخبرات": any(k in normalized for k in ["experience", "employment", "work history", "خبرة", "الخبرات"]),
+        "التعليم": any(k in normalized for k in ["education", "academic", "university", "تعليم", "المؤهلات", "جامعة"]),
+        "المهارات": any(k in normalized for k in ["skills", "technical skills", "مهارات"]),
+        "إنجازات رقمية": bool(re.search(r"\b\d+(?:\.\d+)?%|\b\d+[+]\b|\b\d+\s*(?:hours|days|months|ساعة|يوم|شهر)", normalized)),
+        "أفعال إنجاز": any(verb in normalized for verb in ACTION_VERBS),
+    }
+    return round(sum(checks.values()) / len(checks) * 100, 1), checks
+
+
+def calculate_scores(cv_text: str, job_text: str) -> dict[str, float]:
+    cv_skills = set(find_skills(cv_text))
+    job_skills = set(find_skills(job_text))
+    skill_score = (len(cv_skills & job_skills) / len(job_skills) * 100) if job_skills else 50.0
+    semantic_score = calculate_semantic_similarity(cv_text, job_text)
+    quality_score, _ = cv_quality_score(cv_text)
+    keyword_score = min(100.0, semantic_score * 1.45)
+    overall = (skill_score * 0.45) + (keyword_score * 0.35) + (quality_score * 0.20)
+    return {
+        "overall": round(overall, 1),
+        "skills": round(skill_score, 1),
+        "keywords": round(keyword_score, 1),
+        "quality": round(quality_score, 1),
+        "semantic": round(semantic_score, 1),
+    }
+
+
+def score_label(score: float) -> tuple[str, str]:
     if score >= 80:
-        return "Excellent fit"
+        return "توافق ممتاز", "سيرتك قريبة جدًا من متطلبات الوظيفة. راجع التفاصيل الصغيرة قبل التقديم."
     if score >= 65:
-        return "Good fit"
-    if score >= 45:
-        return "Moderate fit"
-    return "Needs improvement"
+        return "توافق جيد جدًا", "لديك أساس قوي، وبعض التحسينات المحددة قد ترفع فرص المرور عبر أنظمة ATS."
+    if score >= 50:
+        return "توافق متوسط", "السيرة مناسبة جزئيًا، لكنها تحتاج تخصيصًا أوضح لهذه الوظيفة."
+    return "توافق منخفض", "يفضل إعادة صياغة السيرة وربط الخبرات والمهارات مباشرة بمتطلبات الوظيفة."
 
 
-def make_recommendations(
-    missing_skills: list[str],
-    missing_sections: list[str],
-    components: dict[str, float],
-    pages: int,
-) -> list[str]:
-    recommendations: list[str] = []
-    if missing_skills:
-        recommendations.append(
-            "Add relevant missing skills only when they truthfully reflect your experience: "
-            + ", ".join(missing_skills[:8])
-            + "."
-        )
-    if missing_sections:
-        recommendations.append("Add or clearly label these CV sections: " + ", ".join(missing_sections) + ".")
-    if components["Measured achievements"] < 60:
-        recommendations.append("Rewrite achievements with numbers, percentages, time saved, revenue, volume, or accuracy improvements.")
-    if components["Action verbs"] < 60:
-        recommendations.append("Start bullet points with strong action verbs such as analyzed, built, improved, automated, led, or delivered.")
-    if pages > 2:
-        recommendations.append("Reduce the CV to one or two focused pages unless your seniority requires more detail.")
-    if components["Content match"] < 55:
-        recommendations.append("Tailor the professional summary and most relevant experience bullets to the target role.")
-    if not recommendations:
-        recommendations.append("The CV is well aligned. Proofread it and verify that every claim is accurate before applying.")
-    return recommendations
-
-
-def render_pills(items: list[str], missing: bool = False) -> None:
+def pills(items: list[str], kind: str = "") -> str:
     if not items:
-        st.caption("None detected")
-        return
-    css_class = "pill pill-missing" if missing else "pill"
-    html = "".join(f'<span class="{css_class}">{item}</span>' for item in items)
-    st.markdown(html, unsafe_allow_html=True)
+        return '<span style="color:#687385">لا توجد عناصر مكتشفة.</span>'
+    css = f"pill {kind}".strip()
+    return "".join(f'<span class="{css}">{html.escape(item)}</span>' for item in items)
 
 
-def build_report(
-    match: float,
-    ats: int,
-    pages: int,
-    matched_skills: list[str],
-    missing_skills: list[str],
-    recommendations: list[str],
-    job_keywords: list[str],
-) -> str:
-    lines = [
-        "CAREERMATCH AI - CV ANALYSIS REPORT",
-        "=" * 42,
-        f"Overall Match Score: {match:.1f}%",
-        f"ATS Readiness Score: {ats}%",
-        f"CV Pages: {pages}",
-        f"Assessment: {score_label(match)}",
-        "",
-        "MATCHED SKILLS",
-        ", ".join(matched_skills) if matched_skills else "No predefined skills detected.",
-        "",
-        "MISSING OR UNDER-REPRESENTED SKILLS",
-        ", ".join(missing_skills) if missing_skills else "No missing predefined skills detected.",
-        "",
-        "IMPORTANT JOB KEYWORDS",
-        ", ".join(job_keywords) if job_keywords else "No keywords detected.",
-        "",
-        "RECOMMENDATIONS",
-    ]
-    lines.extend(f"{i}. {rec}" for i, rec in enumerate(recommendations, start=1))
-    lines.extend([
-        "",
-        "Note: This report is an automated screening aid, not an official ATS result or hiring decision.",
-    ])
-    return "\n".join(lines)
+def build_recommendations(scores, missing_skills, missing_keywords, quality_checks):
+    recs = []
+    if scores["overall"] < 65:
+        recs.append("ابدأ الملخص المهني بمسمى الوظيفة المستهدفة، ثم أبرز أقوى مهارتين أو ثلاث مهارات مطلوبة.")
+    if missing_skills:
+        recs.append("أضف فقط المهارات التي تمتلكها فعلًا من الفجوات المكتشفة، واربط كل مهارة بمشروع أو إنجاز واضح.")
+    if missing_keywords:
+        recs.append("وزّع الكلمات المفتاحية المهمة داخل الملخص والخبرات والمشاريع بصورة طبيعية، بدل جمعها في قائمة منفصلة فقط.")
+    if not quality_checks.get("إنجازات رقمية"):
+        recs.append("حوّل المهام إلى إنجازات رقمية: نسبة تحسن، حجم بيانات، وقت تم توفيره، أو عدد تقارير ولوحات تم إنشاؤها.")
+    if not quality_checks.get("أفعال إنجاز"):
+        recs.append("ابدأ نقاط الخبرة بأفعال قوية مثل: حللت، طورت، أنشأت، حسّنت، أتمتت، قدت، أو نفذت.")
+    if not quality_checks.get("ملخص مهني"):
+        recs.append("أضف ملخصًا مهنيًا من 3–4 أسطر يوضح تخصصك، أدواتك، وأثر أعمالك.")
+    recs.append("حافظ على تنسيق بسيط يدعم ATS: عناوين واضحة، خط مقروء، ومن دون جداول معقدة أو صور داخل السيرة.")
+    recs.append("راجع الوصف الوظيفي قبل الإرسال، وخصص نسخة مستقلة من السيرة لكل فرصة مهمة.")
+    return recs[:7]
+
+
+def build_html_report(scores, label, caption, matching, missing, keywords, recs, checks, job_title):
+    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+    rows = "".join(
+        f"<tr><td>{html.escape(k)}</td><td>{'موجود' if v else 'يحتاج تحسين'}</td></tr>"
+        for k, v in checks.items()
+    )
+    recommendations = "".join(f"<li>{html.escape(r)}</li>" for r in recs)
+    return f"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CareerMatch AI Report</title><style>
+body{{font-family:Arial,Tahoma,sans-serif;background:#f5f7fb;color:#1f2937;margin:0;padding:32px}}.page{{max-width:900px;margin:auto;background:white;border-radius:22px;padding:34px;box-shadow:0 16px 50px #dfe3ef}}
+h1{{margin:0;color:#4545aa}}.sub{{color:#667085}}.score{{font-size:56px;font-weight:900;color:#4b4bb7}}.grid{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}}.card{{border:1px solid #e4e7ec;border-radius:14px;padding:16px;margin:14px 0}}.pill{{display:inline-block;background:#eeeefd;color:#4545aa;border-radius:999px;padding:7px 10px;margin:3px}}table{{width:100%;border-collapse:collapse}}td{{padding:10px;border-bottom:1px solid #eee}}li{{margin:9px 0}}@media(max-width:700px){{.grid{{grid-template-columns:1fr}}}}
+</style></head><body><main class="page"><h1>CareerMatch AI</h1><p class="sub">تقرير توافق السيرة الذاتية مع {html.escape(job_title or 'الوظيفة المستهدفة')} — {generated_at}</p>
+<div class="card"><div class="score">{scores['overall']:.0f}%</div><h2>{html.escape(label)}</h2><p>{html.escape(caption)}</p></div>
+<div class="grid"><div class="card"><b>تغطية المهارات</b><h2>{scores['skills']:.0f}%</h2></div><div class="card"><b>توافق الكلمات</b><h2>{scores['keywords']:.0f}%</h2></div><div class="card"><b>جودة السيرة</b><h2>{scores['quality']:.0f}%</h2></div></div>
+<div class="card"><h2>المهارات المتطابقة</h2>{''.join(f'<span class="pill">{html.escape(x)}</span>' for x in matching) or 'لا يوجد'}</div>
+<div class="card"><h2>المهارات الناقصة</h2>{''.join(f'<span class="pill">{html.escape(x)}</span>' for x in missing) or 'لا يوجد'}</div>
+<div class="card"><h2>الكلمات المفتاحية المقترحة</h2>{''.join(f'<span class="pill">{html.escape(x)}</span>' for x in keywords) or 'لا يوجد'}</div>
+<div class="card"><h2>فحص بنية السيرة</h2><table>{rows}</table></div>
+<div class="card"><h2>خطة التحسين</h2><ol>{recommendations}</ol></div>
+<p class="sub">ملاحظة: النتيجة إرشادية وليست ضمانًا للقبول، ولا تضف أي مهارة أو خبرة غير حقيقية.</p></main></body></html>"""
 
 
 st.markdown(
     """
-    <div class="hero">
-        <h1>🎯 CareerMatch AI</h1>
-        <p>Compare your CV with a job description, identify skill gaps, and improve ATS readiness.</p>
-    </div>
+    <section class="hero">
+      <div class="eyebrow">AI-ASSISTED CV MATCHING</div>
+      <h1>CareerMatch AI 🎯</h1>
+      <p>حلّل توافق سيرتك الذاتية مع الوصف الوظيفي، اكتشف فجوات المهارات والكلمات المفتاحية، واحصل على خطة تحسين عملية قبل التقديم.</p>
+    </section>
     """,
     unsafe_allow_html=True,
 )
 
 with st.sidebar:
-    st.header("How it works")
-    st.write("1. Upload a text-based PDF CV.")
-    st.write("2. Paste the complete job description.")
-    st.write("3. Review the match, skill gaps, and recommendations.")
-    st.divider()
-    st.info("The score is an estimate based on text similarity and CV-quality signals. It is not an official employer ATS score.")
+    st.markdown("## CareerMatch AI")
+    st.caption("مساعد ذكي لتخصيص السيرة الذاتية")
+    st.markdown("---")
+    st.markdown("### كيف يعمل؟")
+    st.write("1. يقرأ نص السيرة من PDF.")
+    st.write("2. يقارن المهارات والكلمات بالوصف الوظيفي.")
+    st.write("3. يفحص جودة بنية السيرة.")
+    st.write("4. ينشئ توصيات وتقريرًا قابلًا للتحميل.")
+    st.markdown("---")
+    st.info("🔒 تتم المعالجة داخل جلسة التطبيق، ولا يحفظ التطبيق ملفاتك بعد انتهاء الجلسة.")
+    st.warning("النتيجة إرشادية ولا تمثل قرار جهة التوظيف أو نظام ATS بعينه.")
 
-left, right = st.columns([1, 1], gap="large")
-with left:
-    cv_file = st.file_uploader("Upload your CV", type=["pdf"], help="Use a text-based PDF, not a scanned image.")
-with right:
-    job_description = st.text_area(
-        "Paste the job description",
-        height=190,
-        placeholder="Paste responsibilities, requirements, and preferred qualifications here...",
-    )
+input_tab, guide_tab = st.tabs(["🚀 ابدأ التحليل", "📘 إرشادات الاستخدام"])
 
-analyze = st.button("Analyze CV", type="primary", use_container_width=True)
+with guide_tab:
+    st.markdown("### للحصول على نتيجة أدق")
+    st.write("- استخدم سيرة PDF نصية، وليست صورة ممسوحة ضوئيًا.")
+    st.write("- ألصق الوصف الوظيفي كاملًا، خصوصًا قسم المهارات والمتطلبات.")
+    st.write("- لا تضف مهارات لا تمتلكها؛ استخدم النتائج لتحسين الصياغة فقط.")
+    st.write("- الأفضل تخصيص سيرة مستقلة لكل وظيفة مهمة.")
+
+with input_tab:
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    st.markdown('<div class="section-title">بيانات الوظيفة</div>', unsafe_allow_html=True)
+    st.markdown('<div class="section-copy">أضف المسمى الوظيفي اختياريًا لتظهر التقارير بصورة أوضح.</div>', unsafe_allow_html=True)
+    job_title = st.text_input("المسمى الوظيفي المستهدف", placeholder="مثال: Data Analyst | محلل بيانات")
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">1) السيرة الذاتية</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-copy">ارفع ملف PDF نصيًا، بحد أقصى 10 ميجابايت.</div>', unsafe_allow_html=True)
+        uploaded_cv = st.file_uploader("اختر السيرة الذاتية", type=["pdf"], label_visibility="collapsed")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    with right:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title">2) الوصف الوظيفي</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-copy">ألصق المهام والمتطلبات والمهارات المطلوبة كاملة.</div>', unsafe_allow_html=True)
+        job_description = st.text_area(
+            "الوصف الوظيفي",
+            height=210,
+            placeholder="ألصق هنا الوصف الوظيفي الكامل...",
+            label_visibility="collapsed",
+        )
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    analyze = st.button("تحليل التوافق الآن", type="primary", use_container_width=True, icon="🔍")
 
 if analyze:
-    if not cv_file or not job_description.strip():
-        st.warning("Upload a PDF CV and paste a job description before running the analysis.")
+    if not uploaded_cv:
+        st.warning("يرجى رفع السيرة الذاتية أولًا.")
+        st.stop()
+    if uploaded_cv.size > 10 * 1024 * 1024:
+        st.error("حجم الملف أكبر من 10 ميجابايت. استخدم نسخة أصغر.")
+        st.stop()
+    if len(job_description.strip()) < 80:
+        st.warning("الوصف الوظيفي قصير جدًا. ألصق الوصف كاملًا لتحصل على نتيجة أكثر دقة.")
         st.stop()
 
-    try:
-        with st.spinner("Analyzing your CV..."):
-            cv_text, page_count = extract_pdf_text(cv_file.getvalue())
-    except Exception as exc:
-        st.error(f"The PDF could not be read: {exc}")
-        st.stop()
+    with st.spinner("جاري قراءة السيرة وتحليل التوافق..."):
+        cv_text, page_count = extract_pdf_text(uploaded_cv)
+        if len(cv_text.strip()) < 100:
+            st.error("لم أتمكن من استخراج نص كافٍ من السيرة. غالبًا الملف صورة ممسوحة؛ استخدم نسخة PDF نصية.")
+            st.stop()
 
-    if len(cv_text) < 80:
-        st.error("Very little text was extracted. Upload a text-based PDF instead of a scanned image.")
-        st.stop()
-
-    match = similarity_score(cv_text, job_description)
-    cv_skills_by_category = find_skills(cv_text)
-    job_skills_by_category = find_skills(job_description)
-    cv_skills = flatten_skills(cv_skills_by_category)
-    required_skills = flatten_skills(job_skills_by_category)
-    matched_skills = sorted(cv_skills & required_skills)
-    missing_skills = sorted(required_skills - cv_skills)
-    sections = detect_sections(cv_text)
-    ats, components = calculate_ats_score(
-        cv_text, page_count, match, required_skills, cv_skills, sections
-    )
-    keywords = extract_job_keywords(job_description)
-    missing_keywords = [word for word in keywords if word not in normalize(cv_text)]
-    missing_sections = [section for section, present in sections.items() if not present]
-    recommendations = make_recommendations(missing_skills, missing_sections, components, page_count)
+        scores = calculate_scores(cv_text, job_description)
+        cv_skills = find_skills(cv_text)
+        job_skills = find_skills(job_description)
+        matching_skills = sorted(set(cv_skills) & set(job_skills))
+        missing_skills = sorted(set(job_skills) - set(cv_skills))
+        extra_skills = sorted(set(cv_skills) - set(job_skills))
+        missing_keywords = keyword_gaps(cv_text, job_description)
+        _, quality_checks = cv_quality_score(cv_text)
+        label, caption = score_label(scores["overall"])
+        recommendations = build_recommendations(scores, missing_skills, missing_keywords, quality_checks)
 
     st.divider()
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Overall Match", f"{match:.0f}%")
-    m2.metric("ATS Readiness", f"{ats}%")
-    m3.metric("Required Skills Found", f"{len(matched_skills)}/{len(required_skills)}")
-    m4.metric("CV Pages", page_count)
+    st.markdown("## نتيجة التحليل")
 
-    st.subheader(score_label(match))
-    st.progress(min(1.0, match / 100))
-
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "Overview", "Skills & Keywords", "ATS Check", "Interview Prep"
-    ])
-
-    with tab1:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown('<div class="card">', unsafe_allow_html=True)
-            st.markdown("### Top recommendations")
-            for rec in recommendations:
-                st.write(f"• {rec}")
-            st.markdown('</div>', unsafe_allow_html=True)
-        with c2:
-            st.markdown('<div class="card">', unsafe_allow_html=True)
-            st.markdown("### Analysis summary")
-            st.write(f"Your CV has a **{match:.1f}%** textual match with this role.")
-            st.write(f"The estimated ATS-readiness score is **{ats}%**.")
-            st.write(f"Detected **{len(cv_skills)}** CV skills and **{len(required_skills)}** job-related skills from the built-in skill library.")
-            st.markdown('<p class="small-note">Scores are directional and should be reviewed with human judgment.</p>', unsafe_allow_html=True)
-            st.markdown('</div>', unsafe_allow_html=True)
-
-    with tab2:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("### Matched skills")
-            render_pills(matched_skills)
-        with c2:
-            st.markdown("### Missing or under-represented skills")
-            render_pills(missing_skills, missing=True)
-
-        st.markdown("### Important job keywords")
-        render_pills(keywords)
-        st.markdown("### Keywords not clearly found in the CV")
-        render_pills(missing_keywords, missing=True)
-
-        with st.expander("View detected skills by category"):
-            for category in SKILLS:
-                st.markdown(f"**{category} — CV**")
-                render_pills(cv_skills_by_category[category])
-                st.markdown(f"**{category} — Job description**")
-                render_pills(job_skills_by_category[category])
-
-    with tab3:
-        st.markdown("### ATS component scores")
-        for name, value in components.items():
-            st.write(f"**{name}: {value:.0f}%**")
-            st.progress(min(1.0, value / 100))
-
-        st.markdown("### CV section check")
-        for section, present in sections.items():
-            st.write(("✅" if present else "⚠️") + f" {section}")
-
-    with tab4:
-        role_skills = matched_skills[:4] or sorted(required_skills)[:4]
-        questions = [
-            "Tell me about yourself and explain why your background fits this role.",
-            "Why are you interested in this position and this organization?",
-            "Describe a project where you used data to solve a business problem.",
-            "How do you validate data quality before presenting results?",
-            "Tell me about a time you handled competing stakeholder expectations.",
-        ]
-        questions.extend(
-            f"Describe a practical example where you used {skill}."
-            for skill in role_skills
+    score_col, details_col = st.columns([1, 2.2], gap="large")
+    with score_col:
+        st.markdown(
+            f'<div class="score-box"><div class="score-value">{scores["overall"]:.0f}%</div><div class="score-label">{label}</div><div class="score-caption">{caption}</div></div>',
+            unsafe_allow_html=True,
         )
-        for index, question in enumerate(questions, start=1):
-            st.write(f"**{index}.** {question}")
+        st.progress(scores["overall"] / 100)
 
-    report = build_report(
-        match,
-        ats,
-        page_count,
-        matched_skills,
-        missing_skills,
-        recommendations,
-        keywords,
-    )
-    st.download_button(
-        "Download analysis report",
-        data=report,
-        file_name="careermatch_analysis.txt",
-        mime="text/plain",
-        use_container_width=True,
-    )
+    with details_col:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("تغطية المهارات", f'{scores["skills"]:.0f}%')
+        m2.metric("توافق الكلمات", f'{scores["keywords"]:.0f}%')
+        m3.metric("جودة السيرة", f'{scores["quality"]:.0f}%')
+        st.caption(f"تم تحليل {page_count} صفحة، واكتشاف {len(cv_skills)} مهارة في السيرة و{len(job_skills)} مهارة في الوصف الوظيفي.")
+
+    st.markdown("### تفاصيل التوافق")
+    tab1, tab2, tab3, tab4 = st.tabs(["✅ المتطابق", "⚠️ الفجوات", "🔑 الكلمات", "📋 فحص السيرة"])
+    with tab1:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.markdown("#### المهارات المتطابقة")
+        st.markdown(pills(matching_skills, "good"), unsafe_allow_html=True)
+        if extra_skills:
+            st.markdown("#### مهارات إضافية لديك")
+            st.markdown(pills(extra_skills), unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    with tab2:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.markdown("#### مهارات وردت في الوظيفة ولم تُكتشف في السيرة")
+        st.markdown(pills(missing_skills, "warn"), unsafe_allow_html=True)
+        st.caption("أضف المهارة فقط إن كنت تمتلكها فعلًا، مع دليل من مشروع أو خبرة.")
+        st.markdown('</div>', unsafe_allow_html=True)
+    with tab3:
+        st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+        st.markdown("#### كلمات متكررة في الوصف وغير ظاهرة في السيرة")
+        st.markdown(pills(missing_keywords, "warn"), unsafe_allow_html=True)
+        st.caption("هذه الكلمات مقترحات صياغية وليست مهارات مؤكدة.")
+        st.markdown('</div>', unsafe_allow_html=True)
+    with tab4:
+        check_df = pd.DataFrame(
+            [{"العنصر": k, "الحالة": "✅ موجود" if v else "⚠️ يحتاج تحسين"} for k, v in quality_checks.items()]
+        )
+        st.dataframe(check_df, use_container_width=True, hide_index=True)
+
+    st.markdown("### خطة تحسين مرتبة")
+    st.markdown('<div class="glass-card">', unsafe_allow_html=True)
+    for idx, item in enumerate(recommendations, start=1):
+        st.markdown(f'<div class="recommendation"><b>{idx}.</b> {html.escape(item)}</div>', unsafe_allow_html=True)
+    st.markdown('</div>', unsafe_allow_html=True)
+
+    summary_df = pd.DataFrame({
+        "المؤشر": ["النتيجة الإجمالية", "تغطية المهارات", "توافق الكلمات", "جودة السيرة", "التقييم"],
+        "النتيجة": [f'{scores["overall"]:.0f}%', f'{scores["skills"]:.0f}%', f'{scores["keywords"]:.0f}%', f'{scores["quality"]:.0f}%', label],
+    })
+    details_df = pd.DataFrame({
+        "الفئة": ["مهارات متطابقة", "مهارات ناقصة", "مهارات إضافية", "كلمات مفتاحية مقترحة"],
+        "العناصر": ["، ".join(matching_skills) or "لا يوجد", "، ".join(missing_skills) or "لا يوجد", "، ".join(extra_skills) or "لا يوجد", "، ".join(missing_keywords) or "لا يوجد"],
+    })
+    csv_buffer = BytesIO()
+    combined = pd.concat([summary_df, pd.DataFrame([{}]), details_df], ignore_index=True)
+    csv_data = combined.to_csv(index=False).encode("utf-8-sig")
+    html_report = build_html_report(scores, label, caption, matching_skills, missing_skills, missing_keywords, recommendations, quality_checks, job_title)
+
+    st.markdown("### تحميل التقرير")
+    d1, d2 = st.columns(2)
+    with d1:
+        st.download_button("تحميل تقرير CSV", data=csv_data, file_name="careermatch_analysis.csv", mime="text/csv", use_container_width=True, icon="⬇️")
+    with d2:
+        st.download_button("تحميل تقرير HTML احترافي", data=html_report.encode("utf-8"), file_name="careermatch_report.html", mime="text/html", use_container_width=True, icon="📄")
+
+st.markdown('<div class="footer-note">CareerMatch AI — استخدم التحليل لتطوير عرضك المهني بصدق ووضوح.</div>', unsafe_allow_html=True)
