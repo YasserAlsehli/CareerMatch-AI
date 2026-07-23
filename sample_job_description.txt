@@ -1,0 +1,12 @@
+Data Analyst - Sample Job Description
+
+We are looking for a Data Analyst with strong skills in Excel, SQL, Power BI,
+Python, data cleaning, dashboard development, reporting, communication,
+and problem solving.
+
+Responsibilities:
+- Clean and analyze business data.
+- Build dashboards and reports.
+- Present insights to stakeholders.
+- Use Excel, SQL, Power BI, and Python.
+- Work collaboratively with team members.

@@ -1,2 +1,28 @@
-# CareerMatch-AI
-AI-powered resume and job matching platform
+# CareerMatch AI
+
+منصة أولية لتحليل توافق السيرة الذاتية مع الوصف الوظيفي.
+
+## المميزات
+- رفع السيرة الذاتية بصيغة PDF.
+- إدخال الوصف الوظيفي.
+- حساب نسبة توافق أولية باستخدام TF-IDF.
+- اكتشاف المهارات المتطابقة والناقصة.
+- اقتراح كلمات مفتاحية مفقودة.
+- تقديم توصيات لتحسين السيرة.
+- تحميل تقرير CSV.
+
+## التشغيل محليًا
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+## النشر على Streamlit Community Cloud
+1. ارفع الملفات إلى مستودع GitHub.
+2. افتح Streamlit Community Cloud.
+3. اختر المستودع وملف `app.py`.
+4. اضغط Deploy.
+
+## ملاحظة
+هذه النسخة لا تستخدم واجهة OpenAI API، لذلك تعمل دون مفتاح مدفوع.
